@@ -1,0 +1,55 @@
+---
+title: A Clash Royale Agent for One Deck
+summary: An agent that plays one Clash Royale deck, Piggies EQ, trained by imitation learning and PPO self-play on a tick-exact simulator, all on one desktop GPU.
+role: Personal project · sole developer
+dates: Nov 2026 – Present
+stack: [Python, PyTorch, Java, ONNX, Reinforcement learning, WSL]
+repo: https://github.com/ethan-mcgee/clash-ai
+order: 3
+---
+
+## The problem
+
+Most game-playing agents for Clash Royale try to play every deck passably. I wanted to see how well one deck could be played if everything went into it. I chose Piggies EQ, a deck with two evolved cards and a champion, which are the hardest mechanics for a simulator to get right.
+
+Three things made it hard:
+- **Fidelity.** An agent trained on an inexact simulator learns that simulator's quirks instead of the game.
+- **Data.** 156,160 top-ladder replays existed, but in a format with no random seed and no deck order, which a simulator needs to replay them.
+- **Judging progress honestly.** It is easy to train against the same opponents you test on and report a number that means nothing.
+
+## What I built
+
+- **A simulator pipeline on [crforge](https://github.com/voonhous/crforge),** an open-source Java engine that reproduces 20,763 of 20,763 recorded real battles tick for tick. I vendored it, ran it from Python, and extended it: opponent decks that change between games, and recurrent models playing in its desktop visualizer.
+- **A replay converter.** A solver recovers each player's deck order from the cards they played, and a Python port of the engine's shuffle deals exactly that order. 93.7% of plays land on their recorded point. A consistency filter keeps the battles whose result reproduces: 125,612 battles, 208 million decisions.
+- **An imitation model.** A 17.5M-parameter entity transformer with an LSTM core, trained on whole battles, learning from wins and losses.
+- **A PPO self-play league.** Opponents are drawn the way the deck meets them on the ladder, weighted toward its losing matchups, and piloted by past models plus an "exploiter" trained only to beat the current one. Penalties hold the agent close to human play: the divergence from the imitation model, and limits on how fast it plays and how often it uses abilities.
+- **An exit test, written before any results.** It plays 20 decks that training never sees, piloted by models training never meets, on paired seeds with 95% confidence intervals. It also checks the agent's behaviour against 2,405 human games of the same deck.
+- **Play against it.** Models export to ONNX with their memory, and play against you in the simulator's desktop app.
+
+## Decisions worth explaining
+
+**Fixing the rules before the results.** Every run had its pass/fail rule written down before it started. One run looked stronger on paper but failed the rule, so it didn't become the new model. Another scored 95% but used one ability almost twice as often as any human, so it was rejected and now serves as a hard opponent instead.
+
+**Breadth over specialisation, at first.** A model trained only on the deck's 2,379 games lost to a generalist trained on every deck 81 to 19. The generalist became the starting point, and specialisation was left to self-play on the deck's own games.
+
+**Measuring the machine before the model.** I benchmarked the engine (83,000 decisions a second on 24 threads), the GPU and the two operating systems. Training then moved into WSL, where `torch.compile` works and iterations ran 8% faster with identical games.
+
+## Results
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcSet="/projects/clash-ai/results-dark.svg" />
+  <img src="/projects/clash-ai/results-light.svg" alt="Piggies EQ's score on 20 held-out decks: generalist-v3 56.1%, ppo3 84.6%, ppo5 93.2%, ppo6 93.8%, ppo7 96.3% against the held-out pilot; ppo5 46.4%, ppo6 49.4%, ppo7 60.9% against the strong pilot" />
+</picture>
+
+| Model | Held-out pilot | Strong pilot |
+| --- | ---: | ---: |
+| Imitation model (generalist-v3) | 56.1% | |
+| ppo3 | 84.6% | |
+| ppo5 | 93.2% | 46.4% |
+| ppo6 | 93.8% | 49.4% |
+| **ppo7 (current)** | **96.3%** | **60.9%** |
+
+- The current model wins 96% of games on decks it never trained against, up from 56% for the imitation model it started from.
+- Against a much stronger opponent pilot it went from 49% to 61% in its latest run, +11.6 points (+8.7 to +14.4) against the model before it.
+- It beats that model 71% of the time in the mirror match, while staying inside the human range on every behaviour the test checks.
+- Every run, including the failed ones, is recorded in the repository with its settings and results.
